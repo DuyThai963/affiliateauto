@@ -49,25 +49,29 @@ jobs:
           SECRET_GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
           SECRET_GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: |
-          cat << 'EOF' > .env
-          APP_NAME=AffiliateAuto
-          APP_ENV=production
-          APP_DEBUG=false
-          APP_TIMEZONE=Asia/Ho_Chi_Minh
-          DB_CONNECTION=pgsql
-          DB_SSLMODE=require
-          QUEUE_CONNECTION=sync
-          CACHE_STORE=file
-          SESSION_DRIVER=file
-          PUBLISHER_DRIVER=tiktok
-          CLOUD_STORAGE_DRIVER=local
-          EOF
-          echo "APP_KEY=${SECRET_APP_KEY}" >> .env
-          echo "DB_URL=\"${SECRET_DB_URL}\"" >> .env
-          echo "TELEGRAM_BOT_TOKEN=${SECRET_TELEGRAM_BOT_TOKEN}" >> .env
-          echo "TELEGRAM_ADMIN_CHAT_ID=${SECRET_TELEGRAM_ADMIN_CHAT_ID}" >> .env
-          echo "GOOGLE_SHEET_ID=${SECRET_GOOGLE_SHEET_ID}" >> .env
-          printf "GOOGLE_SERVICE_ACCOUNT_JSON='%s'\n" "${SECRET_GOOGLE_SERVICE_ACCOUNT_JSON}" >> .env
+          if [ -z "${SECRET_DB_URL}" ]; then
+            echo "::error::Thieu GitHub Secret DB_URL! Hay vao Settings -> Secrets and variables -> Actions de them DB_URL (chuoi postgresql://... cua Neon DB)."
+            exit 1
+          fi
+          {
+            echo "APP_NAME=AffiliateAuto"
+            echo "APP_ENV=production"
+            echo "APP_DEBUG=false"
+            echo "APP_TIMEZONE=Asia/Ho_Chi_Minh"
+            echo "DB_CONNECTION=pgsql"
+            echo "DB_SSLMODE=require"
+            echo "QUEUE_CONNECTION=sync"
+            echo "CACHE_STORE=file"
+            echo "SESSION_DRIVER=file"
+            echo "PUBLISHER_DRIVER=tiktok"
+            echo "CLOUD_STORAGE_DRIVER=local"
+            echo "APP_KEY=${SECRET_APP_KEY}"
+            echo "DB_URL=\"${SECRET_DB_URL}\""
+            echo "TELEGRAM_BOT_TOKEN=${SECRET_TELEGRAM_BOT_TOKEN}"
+            echo "TELEGRAM_ADMIN_CHAT_ID=${SECRET_TELEGRAM_ADMIN_CHAT_ID}"
+            echo "GOOGLE_SHEET_ID=${SECRET_GOOGLE_SHEET_ID}"
+            printf "GOOGLE_SERVICE_ACCOUNT_JSON='%s'\n" "${SECRET_GOOGLE_SERVICE_ACCOUNT_JSON}"
+          } > .env
           if [ -z "${SECRET_APP_KEY}" ]; then
             php artisan key:generate --force --no-interaction
           fi
