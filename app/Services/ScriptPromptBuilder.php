@@ -123,11 +123,13 @@ class ScriptPromptBuilder
 
         $channelDirectionBlock = $this->buildChannelDirectionBlock($channel, $product);
         $seriesBlock = $this->buildSeriesContextBlock($series, $episodeNumber, $previousEpisodeSummaries);
+        $formatSpec = $channel->resolveVideoFormatSpec();
 
         return <<<PROMPT
 BẠN LÀ CHUYÊN GIA BIÊN KỊCH VIDEO DÀI 60 GIÂY CHO HỆ THỐNG SINH VIDEO MUSEAI ĐỈNH CAO.
 NHIỆM VỤ: Sáng tác kịch bản 60 giây gồm ĐÚNG 6 PHÂN CẢNH LIÊN TIẾP (MỖI CẢNH 10 GIÂY), có lời thoại tiếng Việt liền mạch và chỉ dẫn hình ảnh (visual_prompts) đồng nhất về phong cách, ánh sáng và nhân vật.
 
+ĐỊNH DẠNG VIDEO BẮT BUỘC: {$formatSpec['label']} (Khung hình {$formatSpec['ratio']}, bố cục chuẩn {$formatSpec['orientation']}).
 CHỦ ĐỀ CHÍNH: {$topic}
 MẠCH NỘI DUNG KHÓA CỦA KÊNH: {$contentStream} ({$streamDescription})
 {$customDirective}

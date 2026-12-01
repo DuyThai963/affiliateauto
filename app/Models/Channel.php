@@ -17,6 +17,7 @@ class Channel extends Model
         'content_stream',
         'custom_prompt_directive',
         'render_driver',
+        'video_format',
         'browser_profile_path',
         'session_state',
         'session_updated_at',
@@ -59,6 +60,38 @@ class Channel extends Model
     public function videoSeries(): HasMany
     {
         return $this->hasMany(VideoSeries::class, 'channel_id');
+    }
+
+    /**
+     * Xác định chuẩn định dạng video (khung hình & độ phân giải) theo kênh hoặc nền tảng.
+     * TikTok / Shopee mặc định 9:16 (1080x1920); YouTube mặc định 16:9 (1920x1080).
+     *
+     * @return array{ratio: string, resolution: string, width: int, height: int, orientation: string, label: string}
+     */
+    public function resolveVideoFormatSpec(): array
+    {
+        $configuredFormat = $this->getAttribute('video_format');
+        $platform = strtolower((string) $this->platform);
+
+        if ($configuredFormat === '16:9' || ($configuredFormat === null && $platform === 'youtube')) {
+            return [
+                'ratio' => '16:9',
+                'resolution' => '1920x1080',
+                'width' => 1920,
+                'height' => 1080,
+                'orientation' => 'Ngang (Landscape)',
+                'label' => '16:9 (Ngang 1920x1080 - YouTube)',
+            ];
+        }
+
+        return [
+            'ratio' => '9:16',
+            'resolution' => '1080x1920',
+            'width' => 1080,
+            'height' => 1920,
+            'orientation' => 'Dọc (Portrait)',
+            'label' => '9:16 (Dọc 1080x1920 - TikTok/Shopee)',
+        ];
     }
 }
 

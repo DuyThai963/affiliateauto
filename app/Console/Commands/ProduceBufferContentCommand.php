@@ -72,10 +72,25 @@ class ProduceBufferContentCommand extends Command
         $tasksProducedCount = 0;
 
         foreach ($activeChannels as $channel) {
-            // Đếm số lượng video/kịch bản đang có sẵn trong kho đệm
+            // Kiểm tra xem kênh có đang chạy dở Series nào không -> tránh sinh kịch bản lẻ làm lệch mạch Series
+            $hasIncompleteSeries = \App\Models\VideoSeries::query()
+                ->where('channel_id', $channel->id)
+                ->where('status', 'active')
+                ->whereHas('videoTasks', function ($q) {
+                    $q->whereIn('status', ['pending', 'scripting', 'assets_ready', 'ready_in_vault', 'failed']);
+                })
+                ->exists();
+
+            if ($hasIncompleteSeries) {
+                $this->line("Kênh [{$channel->channel_name}] đang có Series active chưa hoàn tất -> Bỏ qua sinh video lẻ để giữ nguyên mạch Series.");
+                Log::info("ProduceBufferContentCommand: Bỏ qua sinh video lẻ cho kênh [{$channel->channel_name}] vì đang có Series active.");
+                continue;
+            }
+
+            // Đếm số lượng video/kịch bản đang có sẵn trong kho đệm (bao gồm cả pending/scripting/assets_ready trên Sheet)
             $currentBufferCount = VideoTask::query()
                 ->where('channel_id', $channel->id)
-                ->whereIn('status', ['ready_in_vault', 'assets_ready'])
+                ->whereIn('status', ['pending', 'scripting', 'assets_ready', 'ready_in_vault'])
                 ->count();
 
             $this->line("Kênh [{$channel->channel_name}] (Type: {$channel->type}) - Đệm hiện tại: {$currentBufferCount}/10");

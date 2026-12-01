@@ -16,7 +16,8 @@ class ReupTransformService
         string $sourceVideoPath,
         int $taskId,
         ?string $replacementAudioPath = null,
-        bool $enableFlip = true
+        bool $enableFlip = true,
+        string $videoDimensions = '1080x1920'
     ): string {
         if (!File::exists($sourceVideoPath)) {
             throw new RuntimeException("Không tìm thấy file video gốc: {$sourceVideoPath}");
@@ -30,11 +31,15 @@ class ReupTransformService
         $outputFilePath = $vaultDir . DIRECTORY_SEPARATOR . "growth_{$taskId}.mp4";
         $ffmpegBinary = $this->getFfmpegBinary();
 
+        [$targetWidth, $targetHeight] = array_pad(explode('x', $videoDimensions), 2, '1920');
+        $targetWidth = (int) $targetWidth > 0 ? (int) $targetWidth : 1080;
+        $targetHeight = (int) $targetHeight > 0 ? (int) $targetHeight : 1920;
+
         // 1. Xây dựng filter chuỗi biến tính (Zoom 1.03x, Hflip, Grain Noise 1.5%, Speed PTS)
         $zoomFactor = 1.03;
         $videoFilters = [
             "crop=in_w/{$zoomFactor}:in_h/{$zoomFactor}",
-            'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920',
+            "scale={$targetWidth}:{$targetHeight}:force_original_aspect_ratio=increase,crop={$targetWidth}:{$targetHeight}",
         ];
 
         if ($enableFlip) {

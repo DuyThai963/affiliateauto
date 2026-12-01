@@ -25,6 +25,63 @@ class CloudStorageSyncService
     }
 
     /**
+     * Sao lưu video MuseAI đã đồng bộ lên Kho Cloud 5TB (hỗ trợ cả gdrive_api và local mount)
+     * mà vẫn giữ nguyên file trong buffer_vault để chờ xuất bản.
+     */
+    public function backupMuseVideoToCloud(VideoTask $videoTask, string $vaultVideoPath): string
+    {
+        $channel = $videoTask->channel;
+        $cleanChannelName = preg_replace('/[^a-zA-Z0-9_\-]/', '_', $channel?->channel_name ?: 'channel_' . $videoTask->id);
+        $fileName = "muse_video_{$videoTask->id}.mp4";
+        $driver = (string) env('CLOUD_STORAGE_DRIVER', 'local');
+
+        if ($driver === 'gdrive_api' && File::exists($vaultVideoPath)) {
+            $accessToken = $this->fetchGoogleDriveAccessToken();
+            if (!empty($accessToken)) {
+                $parentFolderId = (string) env('GOOGLE_DRIVE_FOLDER_ID', 'root');
+                foreach (['muse_5tb', $cleanChannelName] as $segment) {
+                    $parentFolderId = $this->ensureGoogleDriveFolder($accessToken, $segment, $parentFolderId);
+                    if (empty($parentFolderId)) {
+                        break;
+                    }
+                }
+
+                if (!empty($parentFolderId)) {
+                    $uploaded = $this->uploadMultipartToDrive(
+                        $accessToken,
+                        $fileName,
+                        $parentFolderId,
+                        'video/mp4',
+                        File::get($vaultVideoPath)
+                    );
+
+                    if (!empty($uploaded['id'])) {
+                        $driveUrl = "https://drive.google.com/file/d/{$uploaded['id']}/view";
+                        Log::info("CloudStorageSyncService: Đã backup video MuseAI Task #{$videoTask->id} lên Google Drive 5TB: {$driveUrl}");
+                        return $driveUrl;
+                    }
+                }
+            }
+
+            Log::warning("CloudStorageSyncService: Không thể upload MuseAI Task #{$videoTask->id} lên Google Drive API, fallback về thư mục local.");
+        }
+
+        $cloudVaultBase = $this->getCloudVaultPath();
+        $cloudTargetDirectory = $cloudVaultBase . DIRECTORY_SEPARATOR . 'muse_5tb' . DIRECTORY_SEPARATOR . $cleanChannelName;
+
+        if (!File::exists($cloudTargetDirectory)) {
+            File::makeDirectory($cloudTargetDirectory, 0755, true);
+        }
+
+        $drive5tbPath = $cloudTargetDirectory . DIRECTORY_SEPARATOR . $fileName;
+        if (File::exists($vaultVideoPath)) {
+            File::copy($vaultVideoPath, $drive5tbPath);
+        }
+
+        return $drive5tbPath;
+    }
+
+    /**
      * Di chuyển video đã xuất bản thành công sang Kho Cloud 5TB và giải phóng SSD cục bộ.
      */
     public function archivePublishedVideo(VideoTask $videoTask): bool

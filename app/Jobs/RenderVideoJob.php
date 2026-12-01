@@ -75,9 +75,14 @@ class RenderVideoJob implements ShouldQueue
                 outputPath: $tempAudioPath
             );
 
+            $formatSpec = $videoTask->channel?->resolveVideoFormatSpec() ?? [
+                'ratio' => '9:16',
+                'resolution' => '1080x1920',
+            ];
+
             // 3. Đồng bộ phụ đề .ass
             $videoTask->update([
-                'current_step' => 'Đang đồng bộ phụ đề TikTok Safe Zone...',
+                'current_step' => "Đang đồng bộ phụ đề chuẩn {$formatSpec['ratio']}...",
                 'progress' => 55,
             ]);
 
@@ -85,7 +90,8 @@ class RenderVideoJob implements ShouldQueue
                 voiceScript: $voiceScript,
                 audioPath: $generatedAudioFile,
                 outputPath: $tempSubPath,
-                hookText: $hookText
+                hookText: $hookText,
+                videoDimensions: $formatSpec['resolution']
             );
 
             // 3.5. Gọi AI tạo clip nền (nếu cấu hình VIDEO_GEN_DRIVER=veo3)
@@ -103,15 +109,15 @@ class RenderVideoJob implements ShouldQueue
                 }
             }
 
-            // 4. Dựng video chuẩn 9:16 bằng FFmpeg
+            // 4. Dựng video theo đúng chuẩn khung hình của kênh/nền tảng (9:16 hoặc 16:9) bằng FFmpeg
             $videoTask->update([
-                'current_step' => 'Đang render video 9:16 (FFmpeg)...',
+                'current_step' => "Đang render video {$formatSpec['ratio']} (FFmpeg)...",
                 'progress' => 60,
             ]);
 
             $renderTaskDto = new RenderTaskDto(
                 taskId: $videoTask->id,
-                videoDimensions: '1080x1920',
+                videoDimensions: $formatSpec['resolution'],
                 audioFilePath: $generatedAudioFile,
                 subtitleFilePath: $generatedSubFile,
                 mediaAssets: $mediaAssets

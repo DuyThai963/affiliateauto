@@ -15,7 +15,8 @@ class SubtitleGeneratorService
         string $voiceScript,
         string $audioPath,
         string $outputPath,
-        ?string $hookText = null
+        ?string $hookText = null,
+        string $videoDimensions = '1080x1920'
     ): string {
         $outputDir = dirname($outputPath);
         if (!File::exists($outputDir)) {
@@ -37,20 +38,27 @@ class SubtitleGeneratorService
         // 3. Phân bổ thời gian (Linear Interpolation)
         $durationPerPhrase = $audioDurationSeconds / $totalPhrases;
 
-        // 4. Header file ASS chuẩn dọc 1080x1920
+        [$playResX, $playResY] = array_pad(explode('x', $videoDimensions), 2, '1920');
+        $playResX = (int) $playResX > 0 ? (int) $playResX : 1080;
+        $playResY = (int) $playResY > 0 ? (int) $playResY : 1920;
+        $isLandscape = $playResX > $playResY;
+        $subMarginV = $isLandscape ? 90 : 450;
+        $hookMarginV = $isLandscape ? 80 : 350;
+
+        // 4. Header file ASS chuẩn theo khung hình 9:16 (1080x1920) hoặc 16:9 (1920x1080)
         $assContent = <<<ASS
 [Script Info]
-Title: AffiliateAuto TikTok Dynamic Subtitles
+Title: AffiliateAuto Dynamic Subtitles
 ScriptType: v4.00+
 WrapStyle: 0
 ScaledBorderAndShadow: yes
-PlayResX: 1080
-PlayResY: 1920
+PlayResX: {$playResX}
+PlayResY: {$playResY}
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: TikTokYellow,Arial,56,&H0000FFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4.0,1.0,2,80,160,450,1
-Style: HookBanner,Arial,62,&H00FFFFFF,&H000000FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,5.0,2.0,8,80,160,350,1
+Style: TikTokYellow,Arial,56,&H0000FFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4.0,1.0,2,80,160,{$subMarginV},1
+Style: HookBanner,Arial,62,&H00FFFFFF,&H000000FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,5.0,2.0,8,80,160,{$hookMarginV},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

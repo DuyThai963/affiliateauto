@@ -58,6 +58,7 @@ class GoogleSheetBridgeService
         }
 
         $fullPrompt60s = $this->formatFullPromptForSheet($videoTask);
+        $formatSpec = $channel?->resolveVideoFormatSpec() ?? ['ratio' => '9:16', 'label' => '9:16 (Dọc 1080x1920 - TikTok/Shopee)'];
 
         $rowPayload = [
             'task_id' => $videoTask->id,
@@ -71,6 +72,7 @@ class GoogleSheetBridgeService
             'muse_video_url' => '',
             'drive_5tb_path' => '',
             'updated_at' => Carbon::now()->toIso8601String(),
+            'video_format' => $formatSpec['ratio'],
         ];
 
         if ($this->isMockMode()) {
@@ -121,18 +123,9 @@ class GoogleSheetBridgeService
                 $vaultVideoPath = $vaultDirectory . DIRECTORY_SEPARATOR . "video_{$taskId}.mp4";
                 File::copy($tempVideoPath, $vaultVideoPath);
 
-                // 3. Sao lưu lên kho Cloud 5TB
-                $cloudVaultBase = $this->cloudStorageSyncService->getCloudVaultPath();
+                // 3. Sao lưu lên kho Cloud 5TB (Google Drive API nếu cấu hình gdrive_api, hoặc local mount)
                 $channel = $videoTask->channel;
-                $cleanChannelName = preg_replace('/[^a-zA-Z0-9_\-]/', '_', $channel?->channel_name ?: 'channel_' . $taskId);
-                $cloudTargetDirectory = $cloudVaultBase . DIRECTORY_SEPARATOR . 'muse_5tb' . DIRECTORY_SEPARATOR . $cleanChannelName;
-
-                if (!File::exists($cloudTargetDirectory)) {
-                    File::makeDirectory($cloudTargetDirectory, 0755, true);
-                }
-
-                $drive5tbPath = $cloudTargetDirectory . DIRECTORY_SEPARATOR . "muse_video_{$taskId}.mp4";
-                File::copy($vaultVideoPath, $drive5tbPath);
+                $drive5tbPath = $this->cloudStorageSyncService->backupMuseVideoToCloud($videoTask, $vaultVideoPath);
 
                 // 4. Cập nhật VideoTask trong DB
                 $masterMode = SystemSetting::get('master_operation_mode', 'auto_pilot');
@@ -340,8 +333,9 @@ class GoogleSheetBridgeService
 
         $voiceScript = $scriptData['voice_script'] ?? '';
         $hookText = $scriptData['hook_text'] ?? '';
+        $formatSpec = $videoTask->channel?->resolveVideoFormatSpec() ?? ['label' => '9:16 (Dọc 1080x1920 - TikTok/Shopee)'];
 
-        return "TIÊU ĐỀ: {$videoTask->title}\nHOOK: {$hookText}\n\nLỜI THOẠI 60S:\n{$voiceScript}\n\n6 PHÂN CẢNH:\n" . implode("\n", $scenesText);
+        return "ĐỊNH DẠNG: {$formatSpec['label']}\nTIÊU ĐỀ: {$videoTask->title}\nHOOK: {$hookText}\n\nLỜI THOẠI 60S:\n{$voiceScript}\n\n6 PHÂN CẢNH:\n" . implode("\n", $scenesText);
     }
 
     /**
@@ -389,7 +383,7 @@ class GoogleSheetBridgeService
 
         $this->ensureSheetHeadersExist((string) $sheetId, $accessToken);
 
-        $url = "https://sheets.googleapis.com/v4/spreadsheets/{$sheetId}/values/Queue!A:K:append?valueInputOption=USER_ENTERED";
+        $url = "https://sheets.googleapis.com/v4/spreadsheets/{$sheetId}/values/Queue!A:L:append?valueInputOption=USER_ENTERED";
 
         $values = [
             [
@@ -404,6 +398,7 @@ class GoogleSheetBridgeService
                 $payload['muse_video_url'],
                 $payload['drive_5tb_path'],
                 $payload['updated_at'],
+                $payload['video_format'] ?? '9:16',
             ]
         ];
 
@@ -548,10 +543,10 @@ class GoogleSheetBridgeService
     protected function ensureSheetHeadersExist(string $sheetId, string $accessToken): void
     {
         try {
-            $checkUrl = "https://sheets.googleapis.com/v4/spreadsheets/{$sheetId}/values/Queue!A1:K1";
+            $checkUrl = "https://sheets.googleapis.com/v4/spreadsheets/{$sheetId}/values/Queue!A1:L1";
             $response = Http::withToken($accessToken)->get($checkUrl);
             if ($response->successful() && empty($response->json('values'))) {
-                $putUrl = "https://sheets.googleapis.com/v4/spreadsheets/{$sheetId}/values/Queue!A1:K1?valueInputOption=USER_ENTERED";
+                $putUrl = "https://sheets.googleapis.com/v4/spreadsheets/{$sheetId}/values/Queue!A1:L1?valueInputOption=USER_ENTERED";
                 Http::withToken($accessToken)->put($putUrl, [
                     'values' => [[
                         'task_id',
@@ -565,6 +560,7 @@ class GoogleSheetBridgeService
                         'muse_video_url',
                         'drive_5tb_path',
                         'updated_at',
+                        'video_format',
                     ]],
                 ]);
             }
