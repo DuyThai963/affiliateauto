@@ -29,6 +29,7 @@
         <env name="TTS_DRIVER" value="mock"/>
         <env name="RENDER_DRIVER" value="mock"/>
         <env name="PUBLISHER_DRIVER" value="mock"/>
+        <env name="CLOUD_STORAGE_DRIVER" value="local"/>
         <env name="GOOGLE_SHEET_MOCK" value="true"/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>

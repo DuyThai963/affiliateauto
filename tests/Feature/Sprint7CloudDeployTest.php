@@ -122,6 +122,7 @@ class Sprint7CloudDeployTest extends TestCase
         putenv('GOOGLE_DRIVE_FOLDER_ID=root-5tb-folder');
 
         $_ENV['CLOUD_STORAGE_DRIVER'] = 'gdrive_api';
+        $_SERVER['CLOUD_STORAGE_DRIVER'] = 'gdrive_api';
         $_ENV['GOOGLE_DRIVE_CLIENT_ID'] = 'test-client-id';
         $_ENV['GOOGLE_DRIVE_CLIENT_SECRET'] = 'test-client-secret';
         $_ENV['GOOGLE_DRIVE_REFRESH_TOKEN'] = 'test-refresh-token';
@@ -174,6 +175,7 @@ class Sprint7CloudDeployTest extends TestCase
         } finally {
             putenv('CLOUD_STORAGE_DRIVER=local');
             $_ENV['CLOUD_STORAGE_DRIVER'] = 'local';
+            $_SERVER['CLOUD_STORAGE_DRIVER'] = 'local';
         }
     }
 

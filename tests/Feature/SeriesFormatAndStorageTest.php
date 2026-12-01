@@ -178,6 +178,8 @@ class SeriesFormatAndStorageTest extends TestCase
         $prevRefresh = env('GOOGLE_DRIVE_REFRESH_TOKEN');
 
         putenv('CLOUD_STORAGE_DRIVER=gdrive_api');
+        $_ENV['CLOUD_STORAGE_DRIVER'] = 'gdrive_api';
+        $_SERVER['CLOUD_STORAGE_DRIVER'] = 'gdrive_api';
         putenv('GOOGLE_DRIVE_CLIENT_ID=cid');
         putenv('GOOGLE_DRIVE_CLIENT_SECRET=csec');
         putenv('GOOGLE_DRIVE_REFRESH_TOKEN=rtok');
@@ -217,6 +219,8 @@ class SeriesFormatAndStorageTest extends TestCase
             File::delete($vaultPath);
         } finally {
             putenv('CLOUD_STORAGE_DRIVER=' . ($prevDriver ?: 'local'));
+            $_ENV['CLOUD_STORAGE_DRIVER'] = $prevDriver ?: 'local';
+            $_SERVER['CLOUD_STORAGE_DRIVER'] = $prevDriver ?: 'local';
             putenv('GOOGLE_DRIVE_CLIENT_ID=' . ($prevId ?: ''));
             putenv('GOOGLE_DRIVE_CLIENT_SECRET=' . ($prevSecret ?: ''));
             putenv('GOOGLE_DRIVE_REFRESH_TOKEN=' . ($prevRefresh ?: ''));
