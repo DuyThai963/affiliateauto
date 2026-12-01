@@ -81,8 +81,17 @@ Route::match(['get', 'post'], '/api/cron/tick', function (Request $request) {
         Cache::put('cron_produce_buffer_lock', true, now()->addMinutes(14));
     }
 
-    // 3. Chạy lệnh xuất bản video đúng giờ vàng
-    Artisan::call('schedule:dispatch-posts');
+    // 2.5. Quét Google Sheet đồng bộ video MuseAI mỗi 10 phút
+    if (!Cache::has('cron_sync_google_sheet_lock')) {
+        Artisan::call('app:sync-google-sheet-muse');
+        Cache::put('cron_sync_google_sheet_lock', true, now()->addMinutes(9));
+    }
+
+    // 3. Chạy lệnh xuất bản video đúng giờ vàng (bỏ qua nếu dùng External Worker như GitHub Actions)
+    $useExternalPublisher = env('PUBLISH_VIA_EXTERNAL_WORKER', false);
+    if ($useExternalPublisher !== true && $useExternalPublisher !== 'true') {
+        Artisan::call('schedule:dispatch-posts');
+    }
 
     Log::info("--- [CRON TICK HOÀN TẤT] Đã quét kho đệm và lịch trình đăng bài ---");
 

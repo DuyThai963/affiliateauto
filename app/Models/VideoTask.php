@@ -13,12 +13,17 @@ class VideoTask extends Model
     protected $fillable = [
         'channel_id',
         'product_id',
+        'series_id',
+        'episode_number',
         'task_type',
         'title',
         'caption',
         'hashtags',
         'script_data',
         'video_path',
+        'source_video_url',
+        'external_video_id',
+        'video_summary',
         'status',
         'current_step',
         'progress',
@@ -36,6 +41,7 @@ class VideoTask extends Model
     {
         return [
             'script_data' => 'array',
+            'episode_number' => 'integer',
             'progress' => 'integer',
             'scheduled_at' => 'datetime',
             'published_at' => 'datetime',
@@ -56,6 +62,14 @@ class VideoTask extends Model
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class, 'product_id');
+    }
+
+    /**
+     * Get the video series associated with this episode task.
+     */
+    public function series(): BelongsTo
+    {
+        return $this->belongsTo(VideoSeries::class, 'series_id');
     }
 }
 

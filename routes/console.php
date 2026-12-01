@@ -16,3 +16,6 @@ Schedule::command('app:produce-buffer-content')->everyFifteenMinutes();
 
 // Quét kho đệm và kích hoạt đăng video theo lịch tự nhiên mỗi 5 phút
 Schedule::command('schedule:dispatch-posts')->everyFiveMinutes();
+
+// Quét Google Sheet đồng bộ video MuseAI mỗi 10 phút
+Schedule::command('app:sync-google-sheet-muse')->everyTenMinutes();

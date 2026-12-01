@@ -10,7 +10,8 @@ class ScriptDataDto
         public string $voiceScript,
         public array $visualPrompts,
         public string $caption,
-        public string $hashtags
+        public string $hashtags,
+        public ?string $videoSummary = null
     ) {
     }
 
@@ -28,6 +29,7 @@ class ScriptDataDto
             'visual_prompts' => $this->visualPrompts,
             'caption' => $this->caption,
             'hashtags' => $this->hashtags,
+            'video_summary' => $this->videoSummary,
         ];
     }
 
@@ -44,7 +46,8 @@ class ScriptDataDto
             voiceScript: $data['voice_script'] ?? '',
             visualPrompts: $data['visual_prompts'] ?? [],
             caption: $data['caption'] ?? '',
-            hashtags: $data['hashtags'] ?? ''
+            hashtags: $data['hashtags'] ?? '',
+            videoSummary: $data['video_summary'] ?? null
         );
     }
 }

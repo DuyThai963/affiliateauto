@@ -2,11 +2,13 @@
 
 namespace App\Services;
 
+use App\Core\Contracts\LlmDriverInterface;
 use App\Core\Contracts\NotificationBotInterface;
 use App\Jobs\PublishVideoJob;
 use App\Jobs\RenderVideoJob;
 use App\Models\ApiKey;
 use App\Models\Channel;
+use App\Models\Product;
 use App\Models\SystemSetting;
 use App\Models\VideoTask;
 use Carbon\Carbon;
@@ -18,7 +20,10 @@ class TelegramCommandService
 {
     public function __construct(
         protected NotificationBotInterface $notificationBot,
-        protected HumanLikeSchedulerService $scheduler
+        protected HumanLikeSchedulerService $scheduler,
+        protected GoogleSheetBridgeService $sheetBridgeService,
+        protected ScriptPromptBuilder $promptBuilder,
+        protected LlmDriverInterface $llmDriver
     ) {
     }
 
@@ -60,6 +65,12 @@ class TelegramCommandService
             '/approve' => $this->handleApprove($chatId, $argument),
             '/retry' => $this->handleRetry($chatId, $argument),
             '/publish' => $this->handleManualPublish($chatId, $argument),
+            '/niche' => $this->handleNiche($chatId, $parts),
+            '/pivot' => $this->handlePivot($chatId, $parts),
+            '/prompt' => $this->handlePrompt($chatId, $parts),
+            '/series' => $this->handleSeries($chatId, $parts),
+            '/sync_sheet' => $this->handleSyncSheet($chatId),
+            '/muse_done' => $this->handleMuseDone($chatId, $parts),
             default => $this->notificationBot->sendMessage($chatId, "❓ Lệnh không hợp lệ. Gõ /help để xem danh sách lệnh."),
         };
     }
@@ -69,12 +80,21 @@ class TelegramCommandService
         $helpText = implode("\n", [
             "🤖 <b>AFFILIATEAUTO CONTROL BOT</b>",
             "",
+            "<b>Quản lý hệ thống:</b>",
             "/status - Xem tình trạng kênh, kho đệm và API quota",
             "/produce - Kích hoạt sinh kịch bản dự trữ ngay",
             "/approve &lt;id&gt; - Duyệt video chờ ở chế độ Co-Pilot",
             "/retry &lt;id&gt; - Thử lại tác vụ bị lỗi",
             "/publish &lt;id&gt; - Gửi video + caption về Telegram để đăng",
             "/mode - Chuyển đổi Auto-Pilot ↔ Co-Pilot",
+            "",
+            "<b>Google Sheet, Series AI & Chuyển Hướng Kênh:</b>",
+            "/niche &lt;id&gt; &lt;stream&gt; &lt;directive&gt; - Khóa mạch nội dung kênh",
+            "/pivot &lt;id&gt; &lt;growth|affiliate&gt; &lt;stream&gt; [directive] - Chuyển hướng kênh (Xây kênh ↔ Bán hàng)",
+            "/prompt &lt;channel_id&gt; [count] - Sinh kịch bản 60s đẩy lên Google Sheet",
+            "/series &lt;channel_id&gt; &lt;episodes&gt; &lt;premise&gt; - Tạo bộ Series phim AI nhiều tập nối tiếp",
+            "/sync_sheet - Quét Google Sheet kéo video về kho 5TB",
+            "/muse_done &lt;task_id&gt; &lt;video_url_or_id&gt; - Nạp video MuseAI và đưa vào lịch đăng",
         ]);
 
         $this->notificationBot->sendMessage($chatId, $helpText);
@@ -216,5 +236,264 @@ class TelegramCommandService
         }
 
         $this->notificationBot->sendVideo($chatId, $task->video_path, implode("\n", $lines));
+    }
+
+    /**
+     * Xử lý lệnh: /niche {channel_id} {stream} {directive}
+     *
+     * @param array<int, string> $parts
+     */
+    protected function handleNiche(string $chatId, array $parts): void
+    {
+        $channelId = (int) ($parts[1] ?? 0);
+        $stream = trim((string) ($parts[2] ?? ''));
+
+        if ($channelId <= 0 || empty($stream)) {
+            $this->notificationBot->sendMessage($chatId, "⚠️ Cú pháp: <code>/niche &lt;channel_id&gt; &lt;stream&gt; [directive]</code>\nCác stream: <code>product_sales, science, medical_health, universe, spirituality, custom</code>");
+            return;
+        }
+
+        $channel = Channel::query()->find($channelId);
+        if ($channel === null) {
+            $this->notificationBot->sendMessage($chatId, "⚠️ Không tìm thấy kênh #{$channelId}.");
+            return;
+        }
+
+        // Toàn bộ phần còn lại từ vị trí index 3 trở đi là directive
+        $directiveParts = array_slice($parts, 3);
+        $directive = !empty($directiveParts) ? implode(' ', $directiveParts) : null;
+
+        $channel->update([
+            'content_stream' => $stream,
+            'custom_prompt_directive' => $directive,
+        ]);
+
+        $reply = implode("\n", [
+            "✅ <b>ĐÃ CẬP NHẬT MẠCH NỘI DUNG KÊNH #{$channel->id}</b>",
+            "📺 Tên kênh: <b>{$channel->channel_name}</b>",
+            "🎯 Content Stream: <code>{$stream}</code>",
+            "📝 Chỉ thị prompt: " . ($directive ? "<i>{$directive}</i>" : "<i>(Mặc định theo stream)</i>"),
+        ]);
+
+        $this->notificationBot->sendMessage($chatId, $reply);
+    }
+
+    /**
+     * Xử lý lệnh: /prompt {channel_id} {count}
+     *
+     * @param array<int, string> $parts
+     */
+    protected function handlePrompt(string $chatId, array $parts): void
+    {
+        $channelId = (int) ($parts[1] ?? 0);
+        $count = (int) ($parts[2] ?? 1);
+
+        if ($channelId <= 0) {
+            $this->notificationBot->sendMessage($chatId, "⚠️ Cú pháp: <code>/prompt &lt;channel_id&gt; [count]</code>");
+            return;
+        }
+
+        $channel = Channel::query()->find($channelId);
+        if ($channel === null) {
+            $this->notificationBot->sendMessage($chatId, "⚠️ Không tìm thấy kênh #{$channelId}.");
+            return;
+        }
+
+        $count = max(1, min(10, $count));
+        $generatedTitles = [];
+
+        for ($index = 1; $index <= $count; $index++) {
+            $product = null;
+            if ($channel->type === 'affiliate') {
+                $product = Product::query()->where('is_active', true)->inRandomOrder()->first();
+            }
+
+            // Tạo VideoTask mới
+            $videoTask = VideoTask::query()->create([
+                'channel_id' => $channel->id,
+                'product_id' => $product?->id,
+                'task_type' => $channel->type === 'growth' ? 'growth_reup_clone' : 'affiliate_original',
+                'status' => 'pending',
+                'current_step' => 'Khởi tạo kịch bản Muse 60s qua Telegram',
+                'progress' => 0,
+            ]);
+
+            // Sinh prompt tuân thủ niche
+            $prompt = $this->promptBuilder->buildMuse60sPrompt($channel, $product);
+
+            // Gọi LLM
+            $scriptData = $this->llmDriver->generateScript($prompt, [
+                'channel_type' => $channel->type,
+                'product_name' => $product?->product_name,
+                'render_driver' => 'muse_sheet_bridge',
+            ]);
+
+            $videoSummary = $scriptData->videoSummary ?: ($scriptData->hookText ?: $scriptData->title);
+
+            $videoTask->update([
+                'title' => $scriptData->title,
+                'caption' => $scriptData->caption,
+                'hashtags' => $scriptData->hashtags,
+                'script_data' => $scriptData->toArray(),
+                'video_summary' => $videoSummary,
+                'status' => 'assets_ready',
+                'current_step' => 'Đã đẩy prompt 60s lên Google Sheet (READY_FOR_MUSE)',
+                'progress' => 30,
+            ]);
+
+            // Đẩy thẳng lên Google Sheet Queue
+            $this->sheetBridgeService->pushTaskToSheet($videoTask);
+            $generatedTitles[] = "#{$videoTask->id}: {$scriptData->title}";
+        }
+
+        $reply = implode("\n", [
+            "⚡ <b>ĐÃ SINH {$count} KỊCH BẢN VÀ ĐẨY LÊN GOOGLE SHEET!</b>",
+            "📺 Kênh: <b>{$channel->channel_name}</b> (Niche: {$channel->content_stream})",
+            "",
+            implode("\n", $generatedTitles),
+            "",
+            "Trạng thái trên Sheet: <code>READY_FOR_MUSE</code>",
+        ]);
+
+        $this->notificationBot->sendMessage($chatId, $reply);
+    }
+
+    /**
+     * Xử lý lệnh: /sync_sheet
+     */
+    protected function handleSyncSheet(string $chatId): void
+    {
+        $syncedCount = $this->sheetBridgeService->syncCompletedTasksFromSheet();
+
+        if ($syncedCount > 0) {
+            $this->notificationBot->sendMessage($chatId, "🎉 <b>ĐỒNG BỘ GOOGLE SHEET THÀNH CÔNG!</b>\nĐã kéo <b>{$syncedCount}</b> video MuseAI về kho đệm và lưu trữ kho Cloud 5TB.");
+        } else {
+            $this->notificationBot->sendMessage($chatId, "ℹ️ Đã quét Google Sheet: Không có video mới nào ở trạng thái <code>MUSE_DONE</code>.");
+        }
+    }
+
+    /**
+     * Xử lý lệnh: /muse_done {task_id} {video_url_or_id}
+     *
+     * @param array<int, string> $parts
+     */
+    protected function handleMuseDone(string $chatId, array $parts): void
+    {
+        $taskId = (int) ($parts[1] ?? 0);
+        $videoUrlOrId = trim((string) ($parts[2] ?? ''));
+
+        if ($taskId <= 0 || empty($videoUrlOrId)) {
+            $this->notificationBot->sendMessage($chatId, "⚠️ Cú pháp: <code>/muse_done &lt;task_id&gt; &lt;video_url_or_id&gt;</code>");
+            return;
+        }
+
+        $task = VideoTask::query()->with('channel')->find($taskId);
+        if ($task === null) {
+            $this->notificationBot->sendMessage($chatId, "⚠️ Không tìm thấy tác vụ #{$taskId}.");
+            return;
+        }
+
+        $success = $this->sheetBridgeService->markTaskCompletedManually($taskId, $videoUrlOrId);
+
+        if ($success) {
+            $refreshedTask = $task->fresh();
+            $reply = implode("\n", [
+                "✅ <b>ĐÃ NẠP VIDEO MUSE CHO TASK #{$taskId}!</b>",
+                "📺 Kênh: <b>" . ($refreshedTask->channel?->channel_name ?? 'N/A') . "</b>",
+                "🎬 Trạng thái: <code>{$refreshedTask->status}</code>",
+                "📦 Lưu trữ: Đã sao lưu sang kho Cloud 5TB và đưa vào hàng đợi đăng TikTok.",
+            ]);
+            $this->notificationBot->sendMessage($chatId, $reply);
+        } else {
+            $this->notificationBot->sendMessage($chatId, "❌ Thất bại khi xử lý video Muse cho Task #{$taskId}. Vui lòng kiểm tra lại log.");
+        }
+    }
+
+    /**
+     * Xử lý lệnh: /pivot {channel_id} {growth|affiliate} {stream} [directive]
+     *
+     * @param array<int, string> $parts
+     */
+    protected function handlePivot(string $chatId, array $parts): void
+    {
+        $channelId = (int) ($parts[1] ?? 0);
+        $newType = strtolower(trim((string) ($parts[2] ?? '')));
+        $newStream = trim((string) ($parts[3] ?? ''));
+
+        if ($channelId <= 0 || !in_array($newType, ['growth', 'affiliate'], true) || empty($newStream)) {
+            $this->notificationBot->sendMessage($chatId, "⚠️ Cú pháp: <code>/pivot &lt;channel_id&gt; &lt;growth|affiliate&gt; &lt;stream&gt; [directive]</code>");
+            return;
+        }
+
+        $channel = Channel::query()->find($channelId);
+        if ($channel === null) {
+            $this->notificationBot->sendMessage($chatId, "⚠️ Không tìm thấy kênh #{$channelId}.");
+            return;
+        }
+
+        $directiveParts = array_slice($parts, 4);
+        $directive = !empty($directiveParts) ? implode(' ', $directiveParts) : $channel->custom_prompt_directive;
+
+        $channel->update([
+            'type' => $newType,
+            'content_stream' => $newStream,
+            'custom_prompt_directive' => $directive,
+        ]);
+
+        $reply = implode("\n", [
+            "🔄 <b>ĐÃ CHUYỂN HƯỚNG KÊNH #{$channel->id} ({$channel->channel_name})</b>",
+            "• Loại kênh mới: <b>" . strtoupper($newType) . "</b>",
+            "• Mạch nội dung: <code>{$newStream}</code>",
+            "• Chỉ thị prompt: " . ($directive ? "<i>{$directive}</i>" : "<i>(Mặc định)</i>"),
+        ]);
+
+        $this->notificationBot->sendMessage($chatId, $reply);
+    }
+
+    /**
+     * Xử lý lệnh: /series {channel_id} {episodes} {premise}
+     *
+     * @param array<int, string> $parts
+     */
+    protected function handleSeries(string $chatId, array $parts): void
+    {
+        $channelId = (int) ($parts[1] ?? 0);
+        $episodes = (int) ($parts[2] ?? 5);
+        $premiseParts = array_slice($parts, 3);
+        $premise = trim(implode(' ', $premiseParts));
+
+        if ($channelId <= 0 || empty($premise)) {
+            $this->notificationBot->sendMessage($chatId, "⚠️ Cú pháp: <code>/series &lt;channel_id&gt; &lt;số_tập&gt; &lt;cốt_truyện&gt;</code>");
+            return;
+        }
+
+        $channel = Channel::query()->find($channelId);
+        if ($channel === null) {
+            $this->notificationBot->sendMessage($chatId, "⚠️ Không tìm thấy kênh #{$channelId}.");
+            return;
+        }
+
+        $seriesGenerator = app(SeriesGeneratorService::class);
+        $result = $seriesGenerator->createSeriesAndGenerateEpisodes(
+            channel: $channel,
+            title: mb_substr($premise, 0, 80),
+            storyPremise: $premise,
+            totalEpisodes: max(1, min(20, $episodes)),
+            episodeDurationSeconds: 60
+        );
+
+        $episodeLines = [];
+        foreach ($result['tasks'] as $task) {
+            $episodeLines[] = "• Tập {$task->episode_number}: #{$task->id} - {$task->title}";
+        }
+
+        $reply = implode("\n", [
+            "🎬 <b>ĐÃ KHỞI TẠO SERIES {$result['series']->total_episodes} TẬP (60s/TẬP)!</b>",
+            "📺 Kênh: <b>{$channel->channel_name}</b> ({$channel->type} / {$channel->content_stream})",
+            "",
+            implode("\n", $episodeLines),
+        ]);
+
+        $this->notificationBot->sendMessage($chatId, $reply);
     }
 }

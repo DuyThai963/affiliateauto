@@ -137,6 +137,10 @@ class ProduceBufferContentCommand extends Command
             ->get();
 
         foreach ($assetsReadyTasks as $readyTask) {
+            if ($readyTask->channel?->render_driver === 'muse_sheet_bridge') {
+                // Video Muse được xử lý ngoại vi thông qua Google Sheet Bridge
+                continue;
+            }
             \App\Jobs\RenderVideoJob::dispatch($readyTask->id);
             Log::info("ProduceBufferContentCommand: Tự động kích hoạt RenderVideoJob cho Task #{$readyTask->id}");
         }

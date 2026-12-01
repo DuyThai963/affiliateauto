@@ -119,7 +119,7 @@
         </aside>
 
         <!-- Main Content Area -->
-        <div class="flex-1 pl-64 flex flex-col min-h-screen">
+        <div class="flex-1 min-w-0 pl-64 flex flex-col min-h-screen overflow-x-hidden">
             <!-- Topbar (Apple Frosted Dark Header) -->
             <header class="h-16 bg-[#121214]/80 backdrop-blur-md border-b border-[#26262A] sticky top-0 z-20 flex items-center justify-between px-8">
                 <div>
@@ -137,7 +137,7 @@
             </header>
 
             <!-- Page Body -->
-            <main class="flex-1 p-8 bg-[#0D0D0E]">
+            <main class="flex-1 min-w-0 p-8 bg-[#0D0D0E]">
                 {{ $slot }}
             </main>
         </div>

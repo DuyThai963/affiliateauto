@@ -110,6 +110,29 @@ async function main() {
             ignoreDefaultArgs: ['--enable-automation'],
         });
 
+        // Khôi phục cookies & localStorage từ session_state.json (nếu có từ DB sync)
+        const stateFilePath = path.join(absoluteProfileDir, 'session_state.json');
+        if (fs.existsSync(stateFilePath)) {
+            try {
+                const stateData = JSON.parse(fs.readFileSync(stateFilePath, 'utf-8'));
+                if (Array.isArray(stateData.cookies) && stateData.cookies.length > 0) {
+                    await context.addCookies(stateData.cookies);
+                }
+                if (Array.isArray(stateData.origins) && stateData.origins.length > 0) {
+                    await context.addInitScript((originsData) => {
+                        try {
+                            const matched = originsData.find((item) => item.origin === window.location.origin);
+                            if (matched && Array.isArray(matched.localStorage)) {
+                                for (const entry of matched.localStorage) {
+                                    window.localStorage.setItem(entry.name, entry.value);
+                                }
+                            }
+                        } catch (err) {}
+                    }, stateData.origins);
+                }
+            } catch (err) {}
+        }
+
         const pages = context.pages();
         const page = pages.length > 0 ? pages[0] : await context.newPage();
 

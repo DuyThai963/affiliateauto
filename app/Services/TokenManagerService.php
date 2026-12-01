@@ -85,6 +85,9 @@ class TokenManagerService
     {
         $apiKey->used_today += $tokensUsed;
         $apiKey->last_used_at = Carbon::now();
+        if ($apiKey->cooldown_seconds >= 60) {
+            $apiKey->cooldown_seconds = 4;
+        }
         $apiKey->save();
 
         Log::info("TokenManagerService: Ghi nhận sử dụng Key #{$apiKey->id} ({$apiKey->key_name}) - Used Today: {$apiKey->used_today}/{$apiKey->daily_limit}");

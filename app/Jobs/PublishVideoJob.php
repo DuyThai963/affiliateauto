@@ -13,6 +13,8 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class PublishVideoJob implements ShouldQueue
@@ -80,11 +82,29 @@ class PublishVideoJob implements ShouldQueue
                 }
             }
 
+            // 2.5. Nếu chạy trên worker đám mây (GitHub Actions) chưa có file trên đĩa -> tự tải từ source_video_url
+            $resolvedVideoPath = $videoTask->video_path ?: '';
+            if ((empty($resolvedVideoPath) || !File::exists($resolvedVideoPath)) && !empty($videoTask->source_video_url)) {
+                $vaultDirectory = storage_path('app' . DIRECTORY_SEPARATOR . 'buffer_vault');
+                if (!File::exists($vaultDirectory)) {
+                    File::makeDirectory($vaultDirectory, 0755, true);
+                }
+
+                $downloadedPath = $vaultDirectory . DIRECTORY_SEPARATOR . "video_{$videoTask->id}.mp4";
+                $downloadResponse = Http::timeout(120)->get($videoTask->source_video_url);
+                if ($downloadResponse->successful() && !empty($downloadResponse->body())) {
+                    File::put($downloadedPath, $downloadResponse->body());
+                    $resolvedVideoPath = $downloadedPath;
+                    $videoTask->update(['video_path' => $resolvedVideoPath]);
+                    Log::info("PublishVideoJob: Đã tải video từ source_video_url về {$resolvedVideoPath} cho Task #{$videoTask->id}");
+                }
+            }
+
             // 3. Chuẩn bị Payload
             $payload = new PublishPayloadDto(
                 taskId: $videoTask->id,
                 channelId: $channel->id,
-                videoFilePath: $videoTask->video_path ?: '',
+                videoFilePath: $resolvedVideoPath,
                 caption: $videoTask->caption ?: ($videoTask->title ?: 'Video xuất bản tự động'),
                 hashtags: $videoTask->hashtags ?: '#affiliate #trending',
                 productName: $channel->type === 'affiliate' ? $videoTask->product?->product_name : null

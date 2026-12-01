@@ -25,16 +25,12 @@ class TikTokPlaywrightDriver implements PublisherDriverInterface
             throw new RuntimeException("Không tìm thấy kênh hợp lệ cho Task #{$payloadDto->taskId}");
         }
 
-        $profilePath = $channel->browser_profile_path;
-        if (empty($profilePath)) {
-            $profilePath = 'storage/app/browser_profiles/tiktok_' . $channel->id;
-            $channel->update(['browser_profile_path' => $profilePath]);
-        }
-
-        $absoluteProfilePath = base_path($profilePath);
+        $sessionManager = app(\App\Services\SessionManagerService::class);
+        $absoluteProfilePath = $sessionManager->resolveProfilePath($channel);
         if (!File::exists($absoluteProfilePath)) {
             File::makeDirectory($absoluteProfilePath, 0755, true);
         }
+        $sessionManager->ensureStorageStateOnDisk($channel);
 
         $scriptPath = base_path('scripts/tiktok_publisher.js');
         $videoFilePath = $payloadDto->videoFilePath;
@@ -43,8 +39,7 @@ class TikTokPlaywrightDriver implements PublisherDriverInterface
             throw new RuntimeException("File video không tồn tại trên đĩa: {$videoFilePath}");
         }
 
-        $command = [
-            'node',
+        $scriptAndArgs = [
             $scriptPath,
             '--profile-path',
             $absoluteProfilePath,
@@ -62,14 +57,13 @@ class TikTokPlaywrightDriver implements PublisherDriverInterface
 
         // Nếu là kênh affiliate và có sản phẩm, truyền tên sản phẩm
         if ($channel->type === 'affiliate' && !empty($payloadDto->productName)) {
-            $command[] = '--product-name';
-            $command[] = $payloadDto->productName;
+            $scriptAndArgs[] = '--product-name';
+            $scriptAndArgs[] = $payloadDto->productName;
         }
 
         Log::info("TikTokPlaywrightDriver: Bắt đầu chạy tiến trình đăng video cho Task #{$payloadDto->taskId} (Kênh: {$channel->channel_name})");
 
-        $process = new Process($command);
-        $process->setTimeout(300); // 5 phút tối đa
+        $process = $sessionManager->buildNodeProcess($scriptAndArgs, 300);
 
         $process->run();
 

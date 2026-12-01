@@ -22,6 +22,8 @@ use App\Drivers\TTS\EdgeTtsDriver;
 use App\Drivers\TTS\MockTtsDriver;
 use App\Drivers\VideoGen\GeminiVeo3Driver;
 use App\Drivers\VideoGen\MockVideoGenDriver;
+use App\Models\ApiKey;
+use App\Services\TokenManagerService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\URL;
@@ -43,9 +45,13 @@ class AppServiceProvider extends ServiceProvider
                 return $app->make(ClaudeLlmDriver::class);
             }
 
-            // Tự động chuyển sang Mock AI nếu chưa cấu hình API Key thật nào trong hệ thống
-            $tokenManager = $app->make(TokenManagerService::class);
-            if ($tokenManager->getAvailableKey('gemini') === null) {
+            // Tự động chuyển sang Mock AI CHỈ KHI chưa có API Key Gemini nào được kích hoạt
+            $hasActiveKey = ApiKey::query()
+                ->where('is_active', true)
+                ->whereColumn('used_today', '<', 'daily_limit')
+                ->exists();
+
+            if (!$hasActiveKey) {
                 return $app->make(MockLlmDriver::class);
             }
 

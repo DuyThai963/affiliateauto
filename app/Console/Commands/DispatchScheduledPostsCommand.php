@@ -15,7 +15,7 @@ class DispatchScheduledPostsCommand extends Command
      *
      * @var string
      */
-    protected $signature = 'schedule:dispatch-posts';
+    protected $signature = 'schedule:dispatch-posts {--sync : Chạy xuất bản đồng bộ trực tiếp (dùng cho GitHub Actions / CLI Worker)}';
 
     /**
      * The console command description.
@@ -53,13 +53,18 @@ class DispatchScheduledPostsCommand extends Command
             Log::info("DispatchScheduledPostsCommand: Quét lịch đăng lúc {$now->format('H:i:s')} - Chưa có video nào đến hạn xuất bản.");
         }
 
+        $runSync = (bool) $this->option('sync');
+
         foreach ($readyTasks as $videoTask) {
             $this->comment("Kích hoạt xuất bản cho Video Task #{$videoTask->id} (Kênh: {$videoTask->channel_id})...");
-            
-            // Dispatch vào queue
-            PublishVideoJob::dispatch($videoTask->id);
 
-            Log::info("DispatchScheduledPostsCommand: Đã dispatch PublishVideoJob cho Task #{$videoTask->id}");
+            if ($runSync) {
+                PublishVideoJob::dispatchSync($videoTask->id);
+            } else {
+                PublishVideoJob::dispatch($videoTask->id);
+            }
+
+            Log::info("DispatchScheduledPostsCommand: Đã " . ($runSync ? 'chạy sync' : 'dispatch') . " PublishVideoJob cho Task #{$videoTask->id}");
         }
 
         return Command::SUCCESS;

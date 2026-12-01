@@ -1,0 +1,80 @@
+name: AffiliateAuto 24/7 Cloud Auto-Publisher
+
+on:
+  schedule:
+    # Tự động quét lịch đăng và xuất bản mỗi 30 phút (0đ miễn phí trên GitHub Actions)
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: affiliate-auto-publisher
+  cancel-in-progress: false
+
+jobs:
+  auto-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.4
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pgsql, pdo_pgsql, zip, curl, mbstring, openssl, gd
+          coverage: none
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install PHP dependencies
+        run: composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader
+
+      - name: Install Node & Playwright Chromium
+        run: |
+          npm ci
+          npx playwright install chromium --with-deps
+
+      - name: Configure runtime environment
+        env:
+          SECRET_APP_KEY: ${{ secrets.APP_KEY }}
+          SECRET_DB_URL: ${{ secrets.DB_URL }}
+          SECRET_TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          SECRET_TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+          SECRET_GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
+          SECRET_GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          cat << 'EOF' > .env
+          APP_NAME=AffiliateAuto
+          APP_ENV=production
+          APP_DEBUG=false
+          APP_TIMEZONE=Asia/Ho_Chi_Minh
+          DB_CONNECTION=pgsql
+          DB_SSLMODE=require
+          QUEUE_CONNECTION=sync
+          CACHE_STORE=file
+          SESSION_DRIVER=file
+          PUBLISHER_DRIVER=tiktok
+          CLOUD_STORAGE_DRIVER=local
+          EOF
+          echo "APP_KEY=${SECRET_APP_KEY}" >> .env
+          echo "DB_URL=\"${SECRET_DB_URL}\"" >> .env
+          echo "TELEGRAM_BOT_TOKEN=${SECRET_TELEGRAM_BOT_TOKEN}" >> .env
+          echo "TELEGRAM_ADMIN_CHAT_ID=${SECRET_TELEGRAM_ADMIN_CHAT_ID}" >> .env
+          echo "GOOGLE_SHEET_ID=${SECRET_GOOGLE_SHEET_ID}" >> .env
+          printf "GOOGLE_SERVICE_ACCOUNT_JSON='%s'\n" "${SECRET_GOOGLE_SERVICE_ACCOUNT_JSON}" >> .env
+          if [ -z "${SECRET_APP_KEY}" ]; then
+            php artisan key:generate --force --no-interaction
+          fi
+          mkdir -p storage/logs storage/app/browser_profiles storage/app/buffer_vault storage/app/temp_assets storage/app/cloud_vault_5tb
+
+      - name: Sync completed MuseAI videos from Google Sheet
+        run: php artisan app:sync-google-sheet-muse
+
+      - name: Dispatch due posts via Playwright Chromium
+        run: php artisan schedule:dispatch-posts --sync

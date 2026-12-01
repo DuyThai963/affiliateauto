@@ -58,6 +58,9 @@ class SessionHealthcheckService
 
         $profileDir = $this->sessionManager->resolveProfilePath($channel);
 
+        // Khôi phục session_state.json từ Database xuống đĩa nếu container mới khởi tạo
+        $this->sessionManager->ensureStorageStateOnDisk($channel);
+
         // 2. Nếu thư mục profile chưa có trên ổ đĩa
         if (!File::exists($profileDir)) {
             $message = 'Thư mục phiên trình duyệt chưa được khởi tạo. Cần đăng nhập hoặc nạp file ZIP.';
@@ -78,20 +81,19 @@ class SessionHealthcheckService
         $platform = strtolower($channel->platform);
         $scriptPath = base_path('scripts/check_session_health.js');
 
-        // 3. Thực thi script Playwright ở chế độ Headless
-        $process = new Process([
-            'node',
+        // 3. Thực thi script Playwright ở chế độ Headless (kèm biến môi trường Windows đầy đủ)
+        $process = $this->sessionManager->buildNodeProcess([
             $scriptPath,
             '--platform',
             $platform,
             '--profile-path',
             $profileDir,
-        ]);
-        $process->setTimeout(45);
+        ], 45);
 
         try {
             $process->run();
             $output = trim($process->getOutput());
+            $errorOutput = trim($process->getErrorOutput());
 
             $decoded = json_decode($output, true);
 
@@ -107,9 +109,20 @@ class SessionHealthcheckService
                 }
             }
 
+            if (!is_array($decoded)) {
+                Log::error("SessionHealthcheckService: Output không hợp lệ từ Playwright cho kênh #{$channel->id}. Stdout: {$output} | Stderr: {$errorOutput}");
+            }
+
             $isAlive = is_array($decoded) && !empty($decoded['is_alive']);
-            $message = is_array($decoded) ? ($decoded['message'] ?? 'Đã hoàn tất kiểm tra.') : 'Không thể đọc phản hồi từ Playwright.';
+            $fallbackMsg = !empty($errorOutput)
+                ? 'Lỗi Playwright: ' . mb_substr($errorOutput, 0, 180)
+                : 'Không thể đọc phản hồi từ Playwright.';
+            $message = is_array($decoded) ? ($decoded['message'] ?? 'Đã hoàn tất kiểm tra.') : $fallbackMsg;
             $newStatus = $isAlive ? 'active' : 'needs_relogin';
+
+            if ($isAlive) {
+                $this->sessionManager->syncSessionStateFromDisk($channel);
+            }
 
             $channel->update([
                 'status' => $newStatus,

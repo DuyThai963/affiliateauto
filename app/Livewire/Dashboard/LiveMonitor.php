@@ -89,44 +89,7 @@ class LiveMonitor extends Component
             return;
         }
 
-        $platform = strtolower($channel->platform);
-        $profilePath = $channel->browser_profile_path;
-        if (empty($profilePath)) {
-            $profilePath = 'storage/app/browser_profiles/' . $platform . '_' . $channel->id;
-            $channel->update(['browser_profile_path' => $profilePath]);
-        }
-
-        $absoluteProfilePath = base_path($profilePath);
-        if (!File::exists($absoluteProfilePath)) {
-            File::makeDirectory($absoluteProfilePath, 0755, true);
-        }
-
-        $scriptPath = base_path('scripts/open_browser_login.js');
-
-        if (app()->runningUnitTests()) {
-            $this->feedbackMessage = "Đang mở trình duyệt cho kênh {$channel->channel_name}! Hãy hoàn thành đăng nhập trên cửa sổ trình duyệt và đóng lại để lưu phiên. (Hoặc chạy lệnh: php artisan channel:login {$channel->id})";
-            return;
-        }
-
-        if (PHP_OS_FAMILY === 'Windows') {
-            $cmd = sprintf(
-                'start "AffiliateAuto Login" node "%s" --platform %s --profile-path "%s"',
-                $scriptPath,
-                $platform,
-                $absoluteProfilePath
-            );
-            exec($cmd);
-        } else {
-            $process = new Process([
-                'node',
-                $scriptPath,
-                '--platform',
-                $platform,
-                '--profile-path',
-                $absoluteProfilePath,
-            ]);
-            $process->start();
-        }
+        app(\App\Services\SessionManagerService::class)->launchBrowserLoginProcess($channel);
 
         $this->feedbackMessage = "Đang mở trình duyệt cho kênh {$channel->channel_name}! Hãy hoàn thành đăng nhập trên cửa sổ trình duyệt và đóng lại để lưu phiên. (Hoặc chạy lệnh: php artisan channel:login {$channel->id})";
     }
