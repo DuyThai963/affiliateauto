@@ -146,8 +146,9 @@ async function main() {
             Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
         });
 
-        const uploadUrl = 'https://www.tiktok.com/creator-center/upload';
+        const uploadUrl = 'https://www.tiktok.com/tiktokstudio/upload?from=webapp';
         await page.goto(uploadUrl, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+        await page.waitForTimeout(3500);
 
         // 1. Kiểm tra Captcha ban đầu
         const initialCaptcha = await detectCaptcha(page, opts.taskId);
@@ -161,27 +162,29 @@ async function main() {
             process.exit(0);
         }
 
-        // 2. Kiểm tra trạng thái đăng nhập
+        // 2. Kiểm tra trạng thái đăng nhập (TikTok Studio redirect về /login nếu chưa đăng nhập)
         const currentUrl = page.url();
-        if (currentUrl.includes('/login') || currentUrl.includes('passport.tiktok.com')) {
+        const loginPromptVisible = await page.locator('button:has-text("Log in"), button:has-text("Đăng nhập"), a[href*="/login"]').first().isVisible().catch(() => false);
+        if (currentUrl.includes('/login') || currentUrl.includes('passport.tiktok.com') || (loginPromptVisible && !currentUrl.includes('tiktokstudio'))) {
             console.log(JSON.stringify({
                 status: 'needs_relogin',
-                error: 'Phiên đăng nhập TikTok đã hết hạn hoặc chưa đăng nhập.',
+                error: `Phiên đăng nhập TikTok đã hết hạn hoặc chưa đăng nhập (URL: ${currentUrl}).`,
             }));
             await context.close();
             process.exit(0);
         }
 
-        // 3. Tải video lên (Upload file)
-        const fileChooserPromise = page.waitForEvent('filechooser', { timeout: 10000 }).catch(() => null);
+        // 3. Tải video lên (Upload file) - Bắt buộc phải gắn được file video
         const fileInput = page.locator('input[type="file"][accept*="video"], input[type="file"]').first();
+        await fileInput.waitFor({ state: 'attached', timeout: 20000 }).catch(() => {});
 
-        const inputFound = await fileInput.count() > 0;
-        if (inputFound) {
+        let fileUploaded = false;
+        if (await fileInput.count() > 0) {
             await fileInput.setInputFiles(absoluteVideoPath);
+            fileUploaded = true;
         } else {
-            // Click vào vùng upload nếu input ẩn
-            const dropzone = page.locator('button:has-text("Select video"), div:has-text("Select video to upload")').first();
+            const fileChooserPromise = page.waitForEvent('filechooser', { timeout: 10000 }).catch(() => null);
+            const dropzone = page.locator('button:has-text("Select video"), button:has-text("Chọn video"), div:has-text("Select video to upload")').first();
             if (await dropzone.isVisible().catch(() => false)) {
                 const [chooser] = await Promise.all([
                     fileChooserPromise,
@@ -189,16 +192,31 @@ async function main() {
                 ]);
                 if (chooser) {
                     await chooser.setFiles(absoluteVideoPath);
+                    fileUploaded = true;
                 }
             }
         }
 
-        // 4. Đợi video tải lên hoàn tất (chờ progress 100% hoặc text preview xuất hiện)
-        await page.waitForTimeout(3000);
+        if (!fileUploaded) {
+            const failShot = path.resolve(`storage/app/temp_assets/tiktok_upload_missing_${opts.taskId}.png`);
+            await page.screenshot({ path: failShot, fullPage: true }).catch(() => {});
+            console.log(JSON.stringify({
+                status: 'failed',
+                error: `Không tìm thấy ô upload video trên TikTok Studio (URL: ${page.url()}).`,
+                screenshot: failShot,
+                taskId: opts.taskId,
+            }));
+            await context.close();
+            process.exit(1);
+        }
+
+        // 4. Đợi form chỉnh sửa & video upload xong (tối đa 45s cho trình chỉnh sửa xuất hiện)
+        const captionEditor = page.locator('div[contenteditable="true"], textarea[placeholder*="caption"]').first();
+        await captionEditor.waitFor({ state: 'visible', timeout: 45000 }).catch(() => {});
+        await page.waitForTimeout(2000);
 
         // 5. Nhập Caption & Hashtags
         const fullCaption = `${opts.caption} ${opts.hashtags}`.trim();
-        const captionEditor = page.locator('div[contenteditable="true"], textarea[placeholder*="caption"]').first();
         if (await captionEditor.isVisible().catch(() => false)) {
             await captionEditor.click();
             await page.keyboard.press('Control+A');
@@ -254,15 +272,82 @@ async function main() {
             process.exit(0);
         }
 
-        // 8. Bấm nút Đăng (Post Button)
-        const postButton = page.locator('button:has-text("Đăng"), button:has-text("Post")').last();
-        if (await postButton.isVisible().catch(() => false)) {
-            await postButton.click();
-            await page.waitForTimeout(5000);
+        // 8. Chờ nút Đăng (Post Button) sẵn sàng (không bị disabled do đang upload) và bấm Đăng thật
+        const postButton = page.locator('button[data-e2e="post_video_button"], button:has-text("Đăng"), button:has-text("Post")').last();
+        await postButton.waitFor({ state: 'visible', timeout: 30000 }).catch(() => {});
 
-            // Chờ modal xác nhận xuất hiện
-            const successIndicator = page.locator('text="Video của bạn đã được tải lên", text="Your video has been uploaded", text="Manage your posts"').first();
-            await successIndicator.waitFor({ state: 'visible', timeout: 20000 }).catch(() => {});
+        if (!(await postButton.isVisible().catch(() => false))) {
+            const failShot = path.resolve(`storage/app/temp_assets/tiktok_nopostbtn_${opts.taskId}.png`);
+            await page.screenshot({ path: failShot, fullPage: true }).catch(() => {});
+            console.log(JSON.stringify({
+                status: 'failed',
+                error: `Không tìm thấy nút Đăng (Post) trên TikTok Studio (URL: ${page.url()}).`,
+                screenshot: failShot,
+                taskId: opts.taskId,
+            }));
+            await context.close();
+            process.exit(1);
+        }
+
+        // Đợi tối đa 90s cho video upload xong (nút Post hết disabled)
+        for (let w = 0; w < 45; w++) {
+            const isDisabled = await postButton.isDisabled().catch(() => false);
+            if (!isDisabled) {
+                break;
+            }
+            await page.waitForTimeout(2000);
+        }
+
+        if (await postButton.isDisabled().catch(() => false)) {
+            console.log(JSON.stringify({
+                status: 'failed',
+                error: 'Video upload quá lâu, nút Đăng (Post) vẫn bị khóa (disabled) sau 90 giây.',
+                taskId: opts.taskId,
+            }));
+            await context.close();
+            process.exit(1);
+        }
+
+        await postButton.click();
+        await page.waitForTimeout(4000);
+
+        // Nếu TikTok hiện popup xác nhận "Post now" / "Đăng ngay" hoặc cảnh báo bản quyền
+        const confirmPostBtn = page.locator('button:has-text("Post now"), button:has-text("Đăng ngay"), button:has-text("Continue to post")').first();
+        if (await confirmPostBtn.isVisible().catch(() => false)) {
+            await confirmPostBtn.click();
+            await page.waitForTimeout(3000);
+        }
+
+        // Kiểm tra Captcha lần 3 nếu xuất hiện sau khi bấm Đăng
+        const afterPostCaptcha = await detectCaptcha(page, opts.taskId);
+        if (afterPostCaptcha) {
+            console.log(JSON.stringify({
+                status: 'captcha_detected',
+                error: 'Phát hiện Captcha ngay sau khi bấm Đăng TikTok.',
+                screenshot: afterPostCaptcha,
+            }));
+            await context.close();
+            process.exit(0);
+        }
+
+        // Chờ xác nhận đăng thành công hoặc chuyển trang về Content Manager
+        const successIndicator = page.locator('text="Video của bạn đã được tải lên", text="Your video has been uploaded", text="Your video is being uploaded", text="Manage your posts"').first();
+        const confirmed = await Promise.race([
+            successIndicator.waitFor({ state: 'visible', timeout: 25000 }).then(() => true).catch(() => false),
+            page.waitForURL('**/content**', { timeout: 25000 }).then(() => true).catch(() => false),
+        ]);
+
+        if (!confirmed) {
+            const failShot = path.resolve(`storage/app/temp_assets/tiktok_unconfirmed_${opts.taskId}.png`);
+            await page.screenshot({ path: failShot, fullPage: true }).catch(() => {});
+            console.log(JSON.stringify({
+                status: 'failed',
+                error: `Đã bấm Post nhưng không nhận được xác nhận đăng thành công từ TikTok Studio (URL: ${page.url()}).`,
+                screenshot: failShot,
+                taskId: opts.taskId,
+            }));
+            await context.close();
+            process.exit(1);
         }
 
         const finalUrl = page.url();
